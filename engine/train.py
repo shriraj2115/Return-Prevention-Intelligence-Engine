@@ -174,6 +174,32 @@ def merchant_window_changes(monitoring):
     return changes
 
 
+def evaluate_calibration_selection(frame, raw):
+    """Compare logistic calibration with identity on a later, pre-test window."""
+    timestamps = frame.predicted_at.drop_duplicates().tolist()
+    boundary = timestamps[len(timestamps) // 2]
+    fit = (frame.predicted_at < boundary) & (frame.label_known_at < boundary)
+    validation = frame.predicted_at >= boundary
+    result = {
+        "validation_start": boundary,
+        "fit_count": int(fit.sum()),
+        "validation_count": int(validation.sum()),
+        "selected": "identity",
+        "validation_brier": None,
+    }
+    if frame.loc[fit, "target"].nunique() < 2 or frame.loc[validation, "target"].nunique() < 2:
+        return result
+    logits = raw.reshape(-1, 1)
+    calibrator = LogisticRegression(random_state=42).fit(logits[fit], frame.loc[fit, "target"])
+    labels = frame.loc[validation, "target"]
+    identity = float(brier_score_loss(labels, np.exp(-np.logaddexp(0, -raw[validation]))))
+    logistic = float(brier_score_loss(labels, calibrator.predict_proba(logits[validation])[:, 1]))
+    result["validation_brier"] = {"identity": identity, "logistic": logistic}
+    if logistic < identity:
+        result["selected"] = "logistic"
+    return result
+
+
 def train_one(partitions, features, model_path):
     train, calibration, test = partitions
     model = CatBoostClassifier(
@@ -183,10 +209,13 @@ def train_one(partitions, features, model_path):
     )
     model.fit(train[features], train.target)
     raw = model.predict(calibration[features], prediction_type="RawFormulaVal")
+    selection = evaluate_calibration_selection(calibration, raw)
     calibrator = LogisticRegression(random_state=42).fit(raw.reshape(-1, 1), calibration.target)
     uncalibrated = model.predict_proba(test[features])[:, 1]
     model.set_scale_and_bias(float(calibrator.coef_[0, 0]), float(calibrator.intercept_[0]))
     calibrated = model.predict_proba(test[features])[:, 1]
+    selected = calibrated if selection["selected"] == "logistic" else uncalibrated
+    selection["test_brier"] = float(brier_score_loss(test.target, selected))
     model.save_model(str(model_path))
     return {
         "train_count": len(train),
@@ -198,6 +227,7 @@ def train_one(partitions, features, model_path):
         "average_precision": float(average_precision_score(test.target, calibrated)),
         "brier": float(brier_score_loss(test.target, calibrated)),
         "uncalibrated_brier": float(brier_score_loss(test.target, uncalibrated)),
+        "temporal_calibration_selection": selection,
         "merchant_monitoring": {
             "calibration": merchant_risk_summary(
                 calibration, model.predict_proba(calibration[features])[:, 1], features

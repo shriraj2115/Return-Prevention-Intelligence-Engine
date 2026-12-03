@@ -15,7 +15,7 @@ flowchart TD
  J --> K[Controlled experiment and retraining]
 ```
 
-The prototype trains four synthetic models. The demo API serves checkout and NDR risk. Post-call and delivered-item artifacts are for offline experiments. There is no automatic call selection.
+The prototype trains four synthetic models. The demo API serves checkout, NDR, and post-call risk. Delivered-item artifacts are for offline experiments. There is no automatic call selection.
 
 ## Data contracts
 

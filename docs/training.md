@@ -106,7 +106,8 @@ against the matched baseline in this seed. Its evidence was generated from
 existing NDR inputs, so that result alone cannot establish incremental value
 from real conversation evidence. The delivered-item model beat the constant
 baseline. Logistic calibration increased holdout Brier loss for both new
-stages. The models and baselines remain offline experiments.
+stages. The demo studio can replay post-call inference. Delivered-item
+inference and the matched post-call baseline remain offline experiments.
 
 | Stage | Holdout rows | Baseline AP | Candidate AP | Baseline Brier | Raw candidate Brier | Calibrated candidate Brier |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -121,3 +122,28 @@ reference merchant and +28.97 points for the shifted merchant. Observed RTO
 rates changed by +0.04 and +2.84 points, respectively. On the pooled NDR
 holdout, Brier loss moved from 0.21970 before calibration to 0.21997 after.
 The single-merchant and shifted runs exercise monitoring under synthetic conditions.
+
+### Temporal calibration selection experiment
+
+`temporal_calibration_selection` reports a replay of choosing raw scores or
+logistic recalibration by Brier loss. The selector fits the logistic
+calibrator on the earlier half of the calibration window, using only labels
+known strictly before the midpoint. It compares both methods on the later
+half, then evaluates the selected method on the untouched test window.
+When logistic is selected, the test score uses the logistic fit on the full
+calibration window. Folds lacking both classes default to raw scores for
+the replay and report no validation Brier score.
+
+| Scenario | Checkout | NDR | Post-call | Delivered item |
+| --- | --- | --- | --- | --- |
+| Single merchant | Raw, 0.14307 | Logistic, 0.22347 | Logistic, 0.21891 | Raw, 0.11452 |
+| Shifted merchant included | Raw, 0.15549 | Logistic, 0.21997 | Raw, 0.22100 | Raw, 0.11196 |
+
+The selector chose logistic for NDR in both scenarios even though raw
+holdout Brier was lower in both (0.22256 and 0.21970). It chose raw for checkout
+in both scenarios, where logistic had a slight holdout advantage. The shorter
+inner delivered-item fit windows had zero matured labels. The selector
+therefore remains diagnostic; saved models keep the existing calibration
+behavior. These two scenarios share synthetic data, and promotion requires an
+independent evaluation with longer windows. Windows with Python 3.11.9 passed
+all 22 tests.

@@ -1,11 +1,12 @@
 from datetime import datetime, timedelta, timezone
 import sqlite3
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from engine.cohorts import Event, append_events, initialize, training_rows
-from engine.train import generate, synthetic_events, temporal_partitions
+from engine.train import evaluate_calibration_selection, generate, synthetic_events, temporal_partitions
 
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 CHECKOUT = dict(order_value=500, payment_method="COD", previous_orders=0,
@@ -118,6 +119,20 @@ def test_temporal_partitions_use_labels_known_before_next_boundary(db):
     assert test.entity_id.tolist() == ["16", "17", "18", "19"]
     assert train.iloc[0].target == 0
     assert next(training_rows(db, "checkout", cutoff))["target"] == 1
+
+
+def test_calibration_selection_excludes_equal_boundary_and_late_labels():
+    frame = pd.DataFrame({
+        "predicted_at": range(8),
+        "label_known_at": [1, 2, 4, 5, 5, 6, 7, 8],
+        "target": [0, 1, 1, 0, 0, 1, 0, 1],
+    })
+    result = evaluate_calibration_selection(frame, np.zeros(len(frame)))
+    assert result["validation_start"] == 4
+    assert result["fit_count"] == 2
+    assert result["validation_count"] == 4
+    assert result["validation_brier"] == {"identity": .25, "logistic": .25}
+    assert result["selected"] == "identity"
 
 
 def test_merchant_monitoring_keeps_small_cohorts_separate():
