@@ -12,8 +12,9 @@ from catboost import CatBoostClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss
 from .cohorts import (
-    DeliveredItemFeatures, Event, append_events, initialize, prediction_timestamps, training_rows,
+    DeliveredItemFeatures, Event, append_events, initialize, prediction_timestamps, training_rows, utc,
 )
+from .merchant_demo_data import MERCHANTS, merchant_events
 from .schema import CheckoutFeatures, NDRFeatures
 
 ARTIFACTS = Path("artifacts")
@@ -200,7 +201,47 @@ def evaluate_calibration_selection(frame, raw):
     return result
 
 
-def train_one(partitions, features, model_path):
+def demo_holdout_summary(train, test, probabilities):
+    rates = train.groupby("payment_method").target.mean()
+    baseline = test.payment_method.map(rates).fillna(train.target.mean())
+    test = test.assign(
+        probability=probabilities,
+        baseline=baseline,
+        sparse_history=pd.cut(test.previous_orders, [-1, 0, 2, np.inf], labels=["none", "1–2", "3+"]),
+        month=test.predicted_at.str[:7],
+        score_band=pd.cut(probabilities, [0, .15, .35, .65, 1], include_lowest=True),
+    )
+
+    def metrics(group):
+        labels = group.target
+        return {
+            "count": len(group), "observed_rate": float(labels.mean()),
+            "mean_risk": float(group.probability.mean()),
+            "average_precision": float(average_precision_score(labels, group.probability))
+            if labels.nunique() > 1 else None,
+            "baseline_average_precision": float(average_precision_score(labels, group.baseline))
+            if labels.nunique() > 1 else None,
+            "brier": float(brier_score_loss(labels, group.probability)),
+            "baseline_brier": float(brier_score_loss(labels, group.baseline)),
+        }
+
+    dimensions = ["merchant_id", "payment_method", "sparse_history", "month", "score_band"]
+    if "ndr_reason" in test:
+        dimensions.append("ndr_reason")
+    if "return_window_days" in test:
+        dimensions.append("return_window_days")
+    return {
+        "fit_payment_rates": rates.to_dict(),
+        "fit_fallback_rate": float(train.target.mean()),
+        "overall": metrics(test),
+        "slices": {
+            dimension: {str(key): metrics(group) for key, group in test.groupby(dimension, observed=True)}
+            for dimension in dimensions
+        },
+    }
+
+
+def train_one(partitions, features, model_path, *, demo=False):
     train, calibration, test = partitions
     model = CatBoostClassifier(
         iterations=180, depth=5, learning_rate=.08, random_seed=42, verbose=False,
@@ -217,7 +258,7 @@ def train_one(partitions, features, model_path):
     selected = calibrated if selection["selected"] == "logistic" else uncalibrated
     selection["test_brier"] = float(brier_score_loss(test.target, selected))
     model.save_model(str(model_path))
-    return {
+    report = {
         "train_count": len(train),
         "calibration_count": len(calibration),
         "test_count": len(test),
@@ -235,40 +276,93 @@ def train_one(partitions, features, model_path):
             "test": merchant_risk_summary(test, calibrated, features),
         },
     }
+    if demo:
+        report["demo_holdout"] = demo_holdout_summary(train, test, calibrated)
+    return report
+
+
+def demo_events(db, start, cutoff):
+    early_requests = []
+    shipment_dimensions = []
+    for seed, (merchant, profile) in enumerate(MERCHANTS.items(), start=192):
+        events = merchant_events(merchant, profile, start, seed, early_requests, shipment_dimensions)
+        append_events(db, events)
+    with db:
+        db.execute("""
+            CREATE TABLE demo_return_requests (
+                merchant_id TEXT NOT NULL, item_id TEXT NOT NULL, requested_at TEXT NOT NULL,
+                PRIMARY KEY (merchant_id, item_id)
+            ) WITHOUT ROWID
+        """)
+        db.executemany("INSERT INTO demo_return_requests VALUES (?, ?, ?)", early_requests)
+        db.execute("""
+            CREATE TABLE demo_shipment_dimensions (
+                merchant_id TEXT NOT NULL, shipment_id TEXT NOT NULL,
+                sku_code TEXT NOT NULL, route_code TEXT NOT NULL,
+                PRIMARY KEY (merchant_id, shipment_id)
+            ) WITHOUT ROWID
+        """)
+        db.executemany("INSERT INTO demo_shipment_dimensions VALUES (?, ?, ?, ?)", shipment_dimensions)
+    cutoff_text = utc(cutoff)
+    item_counts = db.execute("""
+        SELECT count(*), count(CASE WHEN o.known_at > ? THEN 1 END)
+        FROM cohort_event_v1 AS p JOIN cohort_event_v1 AS o
+            ON o.merchant_id = p.merchant_id AND o.entity_id = p.entity_id
+            AND o.stage = p.stage AND o.kind = 'outcome'
+        WHERE p.stage = 'delivered_item' AND p.kind = 'prediction' AND p.known_at <= ?
+    """, (cutoff_text, cutoff_text)).fetchone()
+    return {
+        "merchants": list(MERCHANTS),
+        "seeds": list(range(192, 192 + len(MERCHANTS))),
+        "generated_checkout_orders": len(shipment_dimensions),
+        "observed_early_return_requests": sum(at <= cutoff_text for _, _, at in early_requests),
+        "delivered_predictions": item_counts[0],
+        "delivered_excluded_pending_final_outcome": item_counts[1],
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ARTIFACTS)
-    parser.add_argument("--shifted-merchant", action="store_true",
-                        help="include a second synthetic merchant with a late COD shift")
+    parser.add_argument("--output", type=Path)
+    scenarios = parser.add_mutually_exclusive_group()
+    scenarios.add_argument("--shifted-merchant", action="store_true",
+                           help="include a second synthetic merchant with a late COD shift")
+    scenarios.add_argument("--merchant-demo", action="store_true",
+                           help="train on a six-month fictional multi-merchant dataset")
     args = parser.parse_args()
+    args.output = args.output or (ARTIFACTS / "merchant-demo" if args.merchant_demo else ARTIFACTS)
     args.output.mkdir(parents=True, exist_ok=True)
-    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    cutoff = start + timedelta(days=12)
+    start = datetime(2025, 6 if args.merchant_demo else 1, 1, tzinfo=timezone.utc)
+    cutoff = start + timedelta(days=180 if args.merchant_demo else 12)
     # Stage outputs so a fit failure leaves the preceding run on disk.
     with TemporaryDirectory(dir=args.output) as build_dir:
         staging = Path(build_dir)
         with closing(sqlite3.connect(staging / "synthetic.sqlite")) as db:
             initialize(db)
-            append_events(db, synthetic_events(generate(), start))
+            if args.merchant_demo:
+                dataset = demo_events(db, start, cutoff)
+            else:
+                append_events(db, synthetic_events(generate(), start))
             if args.shifted_merchant:
                 shifted = generate(seed=84, cod_shift=True)
                 append_events(db, synthetic_events(shifted, start, merchant="synthetic-shift", seed=85))
             stages = {
                 stage: train_one(
-                    temporal_partitions(db, stage, cutoff), features, staging / f"{stage}.cbm"
+                    temporal_partitions(db, stage, cutoff), features, staging / f"{stage}.cbm",
+                    demo=args.merchant_demo,
                 )
                 for stage, features in (("checkout", CHECKOUT), ("ndr", NDR))
             }
             post_call = post_call_inputs(temporal_partitions(db, "post_call", cutoff))
             matched_ndr = train_one(post_call, NDR, staging / "post_call_baseline.cbm")
-            stages["post_call"] = train_one(post_call, POST_CALL, staging / "post_call.cbm")
+            stages["post_call"] = train_one(post_call, POST_CALL, staging / "post_call.cbm",
+                                            demo=args.merchant_demo)
             stages["post_call"]["matched_feature_baseline"] = {
                 metric: matched_ndr[metric] for metric in ("average_precision", "brier")
             }
             item = temporal_partitions(db, "delivered_item", cutoff)
-            stages["delivered_item"] = train_one(item, DELIVERED_ITEM, staging / "delivered_item.cbm")
+            stages["delivered_item"] = train_one(item, DELIVERED_ITEM, staging / "delivered_item.cbm",
+                                                 demo=args.merchant_demo)
             fit, _, holdout = item
             constant = np.full(len(holdout), fit.target.mean())
             stages["delivered_item"]["fit_prevalence_baseline"] = {
@@ -276,6 +370,9 @@ def main():
                 "brier": float(brier_score_loss(holdout.target, constant)),
             }
         report = {"data": "synthetic", "seed": 42, "label_cutoff": cutoff.isoformat(), "stages": stages}
+        if args.merchant_demo:
+            del report["seed"]
+            report["merchant_demo"] = dataset
         if args.shifted_merchant:
             report["shifted_merchant_seed"] = 84
         for stage in stages.values():

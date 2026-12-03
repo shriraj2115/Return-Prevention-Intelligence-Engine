@@ -25,6 +25,22 @@ state and courier capabilities. A score never submits a courier instruction.
 Expandable REST entries show payloads, responses and browser-observed request
 durations. A short UI animation makes each step visible during presentation.
 
+## Walkthrough
+
+1. Select **Retry requested** and run the customer turn. Open the NDR REST entry
+   to see the features the scorer received before the turn. Open the extraction
+   entry to show the structured evidence used for the post-call score and the
+   policy entry to show shipment state and courier capabilities.
+2. Point to the customer transcript, both synthetic scores, and the agent
+   reply. The mock receipt appears only after **Confirm retry**.
+3. Replay **Attempt disputed** and **Intent unclear**. The first hands the case
+   to human review. The second asks whether the customer wants another attempt.
+   Neither presents a confirmation control.
+
+The three scenarios are alternate turns on the same fictional shipment.
+Scores describe simulated behavior. Merchant accuracy, return reductions and
+savings require authorized outcomes and a controlled pilot.
+
 ## Future voice wiring
 
 Keep the reply in the ongoing call. In a live integration VoicERA would

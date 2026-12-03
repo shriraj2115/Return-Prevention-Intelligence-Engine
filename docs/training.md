@@ -147,3 +147,51 @@ therefore remains diagnostic; saved models keep the existing calibration
 behavior. These two scenarios share synthetic data, and promotion requires an
 independent evaluation with longer windows. Windows with Python 3.11.9 passed
 all 22 tests.
+
+## Merchant demonstration dataset
+
+Run `python -m engine.train --merchant-demo` to generate 18,000 fictional
+checkout orders over 180 days across apparel, home goods, and accessories.
+Each merchant has a fixed seed, a distinct payment mix, route pressure, and
+return propensity. Product and route volumes are skewed. Payment mix and
+delays vary seasonally. Outcome probabilities combine multiple signals and
+noise, with overlap between positive and negative outcomes.
+
+The generator only updates historical rates when its event clock reaches the
+ingestion time of a courier outcome or a mature item disposition. Missing
+history stays null. Late NDR reason updates arrive after the score snapshot,
+and ambiguous reasons stay unknown. Checkout history is carried forward into
+later stages. The SQLite file includes the fictional SKU and route codes
+and early return requests in separate tables for inspection. The model does
+not use these tables to reconstruct features or treat an early request as a
+final return. Of 13,844 observed delivery predictions, 1,439 are missing a
+final disposition at the cutoff and are excluded. The data contains 2,140
+early return requests observed by that cutoff.
+
+The simple baseline scores each row with the fit-window outcome rate for its
+payment method. The report includes the exact fitted rates and overall and
+slice-level average precision and Brier scores on later dates. Slices cover
+merchant, payment method, sparse history, month, score band, and NDR reason
+or return-window length where applicable. Average precision is omitted when a
+slice has only one class.
+
+| Stage | Holdout rows | Payment baseline AP | Model AP | Payment baseline Brier | Model Brier |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Checkout | 3,133 | 0.24987 | 0.29595 | 0.16917 | 0.16712 |
+| NDR | 1,132 | 0.50617 | 0.56108 | 0.24656 | 0.24290 |
+| Post-call | 819 | 0.51400 | 0.55328 | 0.24637 | 0.24451 |
+| Delivered item | 1,325 | 0.22453 | 0.26435 | 0.17061 | 0.17148 |
+
+- The post-call candidate lost to the matched NDR-feature baseline on both
+  metrics. The matched baseline scored 0.56513 AP and 0.24384 Brier. Both
+  artifacts are retained for comparison.
+- The delivered-item candidate ranked better than the payment baseline but
+  lost on calibrated Brier. Raw Brier was 0.16982. For apparel, the calibrated
+  model averaged 17.94% predicted risk against 32.07% observed returns. Keep
+  the simple baseline for probability comparisons pending another validation.
+- Checkout apparel Brier was 0.17121 versus 0.17086 for its payment baseline.
+  For NDR, 1,103 of 1,132 scores fell between 35% and 65%. Only 12 exceeded
+  65%, so performance at the high end is weakly supported.
+
+Merchant demonstration models are written to `artifacts/merchant-demo` and
+do not replace the Call Studio defaults. All scores and outcomes are synthetic.

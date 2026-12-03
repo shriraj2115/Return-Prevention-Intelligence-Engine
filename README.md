@@ -40,3 +40,8 @@ and enter the same local `ENGINE_TOKEN`. Select a customer scenario and
 run the turn. The studio displays both model scores, the extracted JSON,
 the policy reply, and a mock receipt after explicit confirmation when eligible.
 See [studio REST flow](docs/studio.md).
+
+For a longer, three-merchant synthetic modeling exercise, run
+`python -m engine.train --merchant-demo`. It writes separate artifacts under
+`artifacts/merchant-demo` and compares each model against a payment-method
+baseline on later dates. See [training and holdout results](docs/training.md).
