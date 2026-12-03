@@ -10,7 +10,7 @@ import pandas as pd
 from catboost import CatBoostClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss
-from .cohorts import Event, append_events, initialize, training_rows
+from .cohorts import Event, append_events, initialize, prediction_timestamps, training_rows
 from .schema import CheckoutFeatures, NDRFeatures
 
 ARTIFACTS = Path("artifacts")
@@ -63,19 +63,28 @@ def synthetic_events(df, start):
                     closed_at, closed_at, outcome="rto" if row["is_rto"] else "delivered")
 
 
-def temporal_partitions(df):
-    """Reserve later windows for calibration and testing, purging immature labels."""
-    timestamps = df.predicted_at.drop_duplicates().reset_index(drop=True)
-    calibration_start = timestamps.iloc[int(len(timestamps) * .6)]
-    test_start = timestamps.iloc[int(len(timestamps) * .8)]
-    train = df[(df.predicted_at < calibration_start) & (df.label_known_at < calibration_start)]
-    calibration = df[(df.predicted_at >= calibration_start) & (df.predicted_at < test_start)
-                     & (df.label_known_at < test_start)]
-    test = df[df.predicted_at >= test_start]
-    for name, frame in (("train", train), ("calibration", calibration), ("test", test)):
-        if frame.target.nunique() != 2:
+def temporal_partitions(db, stage, cutoff):
+    """Build each fold from the event history available at its own cutoff."""
+    timestamps = prediction_timestamps(db, stage, cutoff)
+    if len(timestamps) < 5:
+        raise ValueError(f"{stage} requires at least five distinct prediction timestamps")
+    calibration_start = timestamps[int(len(timestamps) * .6)]
+    test_start = timestamps[int(len(timestamps) * .8)]
+    tick = timedelta(microseconds=1)
+    windows = (
+        ("train", timestamps[0], datetime.fromisoformat(calibration_start) - tick),
+        ("calibration", calibration_start, datetime.fromisoformat(test_start) - tick),
+        ("test", test_start, cutoff),
+    )
+    partitions = []
+    for name, start, label_cutoff in windows:
+        frame = pd.DataFrame(
+            row for row in training_rows(db, stage, label_cutoff) if row["predicted_at"] >= start
+        )
+        if frame.empty or frame.target.nunique() != 2:
             raise ValueError(f"{name} requires both target classes after temporal partitioning")
-    return train, calibration, test
+        partitions.append(frame)
+    return partitions
 
 
 def merchant_risk_summary(frame, probabilities, features):
@@ -93,8 +102,8 @@ def merchant_risk_summary(frame, probabilities, features):
     }
 
 
-def train_one(df, features, model_path):
-    train, calibration, test = temporal_partitions(df)
+def train_one(partitions, features, model_path):
+    train, calibration, test = partitions
     model = CatBoostClassifier(
         iterations=180, depth=5, learning_rate=.08, random_seed=42, verbose=False,
         thread_count=2, allow_writing_files=False, has_time=True,
@@ -138,7 +147,7 @@ def main():
             append_events(db, synthetic_events(generate(), start))
             stages = {
                 stage: train_one(
-                    pd.DataFrame(training_rows(db, stage, cutoff)), features, staging / f"{stage}.cbm"
+                    temporal_partitions(db, stage, cutoff), features, staging / f"{stage}.cbm"
                 )
                 for stage, features in (("checkout", CHECKOUT), ("ndr", NDR))
             }

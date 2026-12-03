@@ -79,16 +79,27 @@ def test_duplicate_event_rolls_back_batch(db):
     assert db.execute("SELECT count(*) FROM cohort_event_v1").fetchone() == (0,)
 
 
-def test_temporal_partition_removes_labels_known_after_next_boundary():
-    df = pd.DataFrame({
-        "predicted_at": range(20),
-        "label_known_at": [i + 2 for i in range(20)],
-        "target": [i % 2 for i in range(20)],
-    })
-    train, calibration, test = temporal_partitions(df)
-    assert train.predicted_at.tolist() == list(range(10))
-    assert calibration.predicted_at.tolist() == [12, 13]
-    assert test.predicted_at.tolist() == [16, 17, 18, 19]
+def test_temporal_partitions_use_labels_known_before_next_boundary(db):
+    events = []
+    for day in range(20):
+        entity = str(day)
+        events.extend([
+            event(f"f{day}", "checkout", "feature", day, features=CHECKOUT, entity=entity),
+            event(f"p{day}", "checkout", "prediction", day, entity=entity),
+        ])
+        if day != 14:
+            events.append(event(f"o{day}", "checkout", "outcome", day + 2, entity=entity,
+                                outcome="rto" if day % 2 else "delivered"))
+    events.append(event("late-correction", "checkout", "outcome", 2, known=12,
+                        entity="0", outcome="rto"))
+    append_events(db, events)
+    cutoff = START + timedelta(days=22)
+    train, calibration, test = temporal_partitions(db, "checkout", cutoff)
+    assert train.entity_id.tolist() == list(map(str, range(10)))
+    assert calibration.entity_id.tolist() == ["12", "13"]
+    assert test.entity_id.tolist() == ["16", "17", "18", "19"]
+    assert train.iloc[0].target == 0
+    assert next(training_rows(db, "checkout", cutoff))["target"] == 1
 
 
 def test_merchant_monitoring_keeps_small_cohorts_separate():

@@ -48,8 +48,11 @@ validates and joins snapshots. The synthetic generator supplies fixture rates.
 Checkout and NDR are the trained stages. The post-call and delivered-item
 cohorts have contract tests and await modeled datasets. The first 60% of
 prediction timestamps are for fitting, the next 20% for logistic calibration,
-and the last 20% for evaluation. The fit and calibration windows exclude
-examples whose final label was unavailable before the next window starts.
+and the last 20% for evaluation. Boundaries use first prediction events
+independently of whether a label eventually arrives. Fit and calibration each
+query the event store as of just before the next window starts. Late outcomes
+remain outside those folds, and later corrections cannot replace labels that
+were available at the fold cutoff.
 The report includes class prevalence, average precision, and Brier scores
 before and after calibration. Scores describe the seeded generator.
 Changes in these metrics cannot establish intervention impact. The report also
@@ -79,3 +82,7 @@ identical evaluation JSON.
 The NDR calibrator increased Brier loss on its held-out window. Keep that
 comparison visible when evaluating future calibration methods. The original
 checkout passed 7 tests. The updated suite passed 19 tests.
+
+The fold cutoff change produced byte-identical seed-42 evaluation JSON against
+commit `ec79d34` on Windows with Python 3.11.9. All 19 tests passed, including a
+regression case with a missing outcome and a correction at the fold boundary.

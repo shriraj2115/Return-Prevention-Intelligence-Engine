@@ -136,3 +136,20 @@ def training_rows(db: sqlite3.Connection, stage: Stage, cutoff: datetime):
             "label_known_at": label_known_at,
             "target": int(outcome in ("rto", "returned")),
         }
+
+
+def prediction_timestamps(db: sqlite3.Connection, stage: Stage, cutoff: datetime):
+    """Derive fold boundaries independently of label availability and outcomes."""
+    rows = db.execute(
+        """
+        SELECT DISTINCT first_prediction FROM (
+            SELECT min(occurred_at) AS first_prediction
+            FROM cohort_event_v1
+            WHERE stage = ? AND kind = 'prediction' AND known_at <= ?
+            GROUP BY merchant_id, entity_id
+        )
+        ORDER BY first_prediction
+        """,
+        (stage, utc(cutoff)),
+    )
+    return [timestamp for timestamp, in rows]
