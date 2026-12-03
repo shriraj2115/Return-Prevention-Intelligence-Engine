@@ -25,6 +25,13 @@ confirmation prompt. It makes no network requests and emits no courier action.
 The script tests request and response handling. Model language quality and speech
 recognition require separate evaluation.
 
+Add `--response timeout` or `--response invalid-json` to exercise the
+failure path offline. Both scenarios mark extraction unavailable, supply
+unknown evidence to policy and ask for clarification without opening a
+confirmation step. The local extraction API returns 503 for upstream
+transport, response format and evidence validation failures. Windows with
+Python 3.11.9 passed all 24 tests, including the simulated failure cases.
+
 - VoicERA source reviewed at `173d639b763c6d7d44f515f2007779e5dd20bf74`.
   The Pipecat runtime registers an `on_user_turn_stopped` handler on its user
   aggregator. The handler is part of upstream turn logging and is a candidate

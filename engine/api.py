@@ -16,7 +16,7 @@ from .cohorts import PostCallFeatures
 from .decision import decide
 from .studio_cases import catalog, extract_case
 from .train import flatten_call_evidence
-from .sarvam import extract
+from .sarvam import ExtractionUnavailable, extract
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="RPIE synthetic prototype")
@@ -68,7 +68,7 @@ class Transcript(BaseModel):
 def extraction(t: Transcript):
     try:
         return extract(t.text)
-    except Exception:
+    except ExtractionUnavailable:
         raise HTTPException(503,"Extraction unavailable; clarify or escalate")
 
 lock=Lock()

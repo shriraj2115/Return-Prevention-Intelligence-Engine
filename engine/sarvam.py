@@ -6,6 +6,11 @@ import os
 import httpx
 from .schema import Evidence
 
+
+class ExtractionUnavailable(Exception):
+    """The configured model endpoint did not return usable evidence."""
+
+
 def extract(text: str, *, client: httpx.Client | None = None) -> Evidence:
     base=os.environ.get("SARVAM_BASE_URL","http://127.0.0.1:8000/v1").rstrip("/")
     headers={}
@@ -16,10 +21,13 @@ def extract(text: str, *, client: httpx.Client | None = None) -> Evidence:
         "Use unknown/null for uncertainty; never infer confirmation. Schema: "
         +json.dumps(Evidence.model_json_schema()))
     post = httpx.post if client is None else client.post
-    response=post(base+"/chat/completions", headers=headers, timeout=15,
-        json={"model":os.getenv("SARVAM_MODEL","sarvamai/sarvam-30b"),
-        "messages":[{"role":"system","content":system},{"role":"user","content":text}],
-        "temperature":0,"max_tokens":512})
-    response.raise_for_status()
-    content=response.json()["choices"][0]["message"]["content"]
-    return Evidence.model_validate_json(content)
+    try:
+        response=post(base+"/chat/completions", headers=headers, timeout=15,
+            json={"model":os.getenv("SARVAM_MODEL","sarvamai/sarvam-30b"),
+            "messages":[{"role":"system","content":system},{"role":"user","content":text}],
+            "temperature":0,"max_tokens":512})
+        response.raise_for_status()
+        content=response.json()["choices"][0]["message"]["content"]
+        return Evidence.model_validate_json(content)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+        raise ExtractionUnavailable("Model endpoint returned no usable evidence") from None
