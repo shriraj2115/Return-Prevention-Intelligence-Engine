@@ -7,7 +7,7 @@ includes Windows and Linux dependencies, and CI runs on both platforms. To refre
 and repeat the CI commands.
 
 `python -m engine.train` generates seeded fictional events and writes
-`artifacts/synthetic.sqlite`, two CatBoost models, and
+`artifacts/synthetic.sqlite`, four stage models, a matched post-call baseline, and
 `artifacts/evaluation.json`. Run training with a single writer in the local demo.
 Restart the API after training to reload its cached models.
 `python -m pytest -q` runs the automated suite.
@@ -45,8 +45,13 @@ validates and joins snapshots. The synthetic generator supplies fixture rates.
 
 ## Experiment
 
-Checkout and NDR are the trained stages. The post-call and delivered-item
-cohorts have contract tests and await modeled datasets. The first 60% of
+All four stages train from point-in-time cohorts. Post-call evidence is
+generated from observed NDR context and independent noise on a subset of
+NDR shipments. The matched baseline fits on the same post-call rows using
+only NDR fields. Delivered-item examples come from delivered synthetic
+shipments and use compressed one- or two-day return windows to exercise
+label maturity. The constant baseline uses fit-window return prevalence.
+The final cutoff covers every generated item outcome. The first 60% of
 prediction timestamps are for fitting, the next 20% for logistic calibration,
 and the last 20% for evaluation. Boundaries use first prediction events
 independently of whether a label eventually arrives. Fit and calibration each
@@ -86,3 +91,18 @@ checkout passed 7 tests. The updated suite passed 19 tests.
 The fold cutoff change produced byte-identical seed-42 evaluation JSON against
 commit `ec79d34` on Windows with Python 3.11.9. All 19 tests passed, including a
 regression case with a missing outcome and a correction at the fold boundary.
+
+The synthetic stage extension preserved both checkout and NDR stage reports
+exactly. The post-call evidence candidate improved both reported metrics
+against the matched baseline in this seed. Its evidence was generated from
+existing NDR inputs, so that result alone cannot establish incremental value
+from real conversation evidence. The delivered-item model beat the constant
+baseline. Logistic calibration increased holdout Brier loss for both new
+stages. The models and baselines remain offline experiments.
+
+| Stage | Holdout rows | Baseline AP | Candidate AP | Baseline Brier | Raw candidate Brier | Calibrated candidate Brier |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Post-call | 507 | 0.73426 | 0.74604 | 0.22039 | 0.21650 | 0.21891 |
+| Delivered item | 1,959 | 0.13425 | 0.20931 | 0.11648 | 0.11452 | 0.11512 |
+
+Windows with Python 3.11.9 passed all 20 tests.

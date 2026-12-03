@@ -10,13 +10,17 @@ import pandas as pd
 from catboost import CatBoostClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss
-from .cohorts import Event, append_events, initialize, prediction_timestamps, training_rows
+from .cohorts import (
+    DeliveredItemFeatures, Event, append_events, initialize, prediction_timestamps, training_rows,
+)
 from .schema import CheckoutFeatures, NDRFeatures
 
 ARTIFACTS = Path("artifacts")
 CHECKOUT = list(CheckoutFeatures.model_fields)
 NDR = list(NDRFeatures.model_fields)
-CAT = ["payment_method", "ndr_reason"]
+POST_CALL = NDR + ["call_intent", "call_reason", "call_window"]
+DELIVERED_ITEM = list(DeliveredItemFeatures.model_fields)
+CAT = ["payment_method", "ndr_reason", "call_intent", "call_reason", "call_window"]
 
 def generate(n=12000, seed=42):
     rng = np.random.default_rng(seed)
@@ -46,6 +50,7 @@ def generate(n=12000, seed=42):
     return frame
 
 def synthetic_events(df, start):
+    rng = np.random.default_rng(43)
     for index, row in enumerate(df.to_dict("records")):
         entity = f"shipment-{index}"
         checkout_at = start + timedelta(minutes=index)
@@ -61,6 +66,35 @@ def synthetic_events(df, start):
                         "prediction", at, at)
         yield Event("synthetic", f"{entity}:outcome", entity, "checkout", "outcome",
                     closed_at, closed_at, outcome="rto" if row["is_rto"] else "delivered")
+        if row["has_ndr"] and rng.random() < .75:
+            call_at = ndr_at + timedelta(minutes=30)
+            # The simulated turn depends on observed NDR context and independent noise.
+            intent = rng.choice(
+                ["accept", "reschedule", "unknown"],
+                p=[.2, .45, .35] if row["attempts"] > 1 else [.55, .35, .1],
+            )
+            evidence = {
+                "intent": intent,
+                "reason": row["ndr_reason"] if intent != "unknown" else "unknown",
+                "requested_window": "evening" if intent == "reschedule" else "unknown",
+            }
+            features = {name: None if pd.isna(row[name]) else row[name] for name in NDR}
+            yield Event("synthetic", f"{entity}:call:features", entity, "post_call",
+                        "feature", call_at, call_at, dict(features, evidence=evidence))
+            yield Event("synthetic", f"{entity}:call:prediction", entity, "post_call",
+                        "prediction", call_at, call_at)
+        if not row["is_rto"]:
+            item = f"item-{index}"
+            days = int(rng.choice([1, 2], p=[.8, .2]))
+            mature_at = closed_at + timedelta(days=days, minutes=1)
+            features = {name: None if pd.isna(row[name]) else row[name] for name in CHECKOUT}
+            returned = rng.random() < .04 + .55 * row["sku_return_rate"] + .02 * days
+            yield Event("synthetic", f"{item}:features", item, "delivered_item", "feature",
+                        closed_at, closed_at, dict(features, return_window_days=days))
+            yield Event("synthetic", f"{item}:prediction", item, "delivered_item",
+                        "prediction", closed_at, closed_at)
+            yield Event("synthetic", f"{item}:outcome", item, "delivered_item", "outcome",
+                        mature_at, mature_at, outcome="returned" if returned else "kept")
 
 
 def temporal_partitions(db, stage, cutoff):
@@ -85,6 +119,18 @@ def temporal_partitions(db, stage, cutoff):
             raise ValueError(f"{name} requires both target classes after temporal partitioning")
         partitions.append(frame)
     return partitions
+
+
+def post_call_inputs(partitions):
+    """Flatten structured evidence to categorical inputs available at call time."""
+    return [
+        frame.assign(
+            call_intent=frame.evidence.str["intent"],
+            call_reason=frame.evidence.str["reason"],
+            call_window=frame.evidence.str["requested_window"],
+        )
+        for frame in partitions
+    ]
 
 
 def merchant_risk_summary(frame, probabilities, features):
@@ -138,7 +184,7 @@ def train_one(partitions, features, model_path):
 def main():
     ARTIFACTS.mkdir(exist_ok=True)
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    cutoff = start + timedelta(days=10)
+    cutoff = start + timedelta(days=12)
     # Stage outputs so a fit failure leaves the preceding run on disk.
     with TemporaryDirectory(dir=ARTIFACTS) as build_dir:
         staging = Path(build_dir)
@@ -151,10 +197,25 @@ def main():
                 )
                 for stage, features in (("checkout", CHECKOUT), ("ndr", NDR))
             }
+            post_call = post_call_inputs(temporal_partitions(db, "post_call", cutoff))
+            matched_ndr = train_one(post_call, NDR, staging / "post_call_baseline.cbm")
+            stages["post_call"] = train_one(post_call, POST_CALL, staging / "post_call.cbm")
+            stages["post_call"]["matched_feature_baseline"] = {
+                metric: matched_ndr[metric] for metric in ("average_precision", "brier")
+            }
+            item = temporal_partitions(db, "delivered_item", cutoff)
+            stages["delivered_item"] = train_one(item, DELIVERED_ITEM, staging / "delivered_item.cbm")
+            fit, _, holdout = item
+            constant = np.full(len(holdout), fit.target.mean())
+            stages["delivered_item"]["fit_prevalence_baseline"] = {
+                "average_precision": float(average_precision_score(holdout.target, constant)),
+                "brier": float(brier_score_loss(holdout.target, constant)),
+            }
         report = {"data": "synthetic", "seed": 42, "label_cutoff": cutoff.isoformat(), "stages": stages}
         output = json.dumps(report, indent=2) + "\n"
         (staging / "evaluation.json").write_text(output, encoding="utf-8")
-        for artifact in ("checkout.cbm", "ndr.cbm", "synthetic.sqlite", "evaluation.json"):
+        for artifact in ("checkout.cbm", "ndr.cbm", "post_call.cbm", "post_call_baseline.cbm",
+                         "delivered_item.cbm", "synthetic.sqlite", "evaluation.json"):
             (staging / artifact).replace(ARTIFACTS / artifact)
     print(output, end="")
 

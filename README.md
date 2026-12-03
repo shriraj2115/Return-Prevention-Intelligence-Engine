@@ -17,7 +17,7 @@ Experimental India-focused e-commerce intelligence system: predict shipment risk
 Open http://127.0.0.1:8080/docs and authorize with the token. Run python -m engine.demo in another terminal with the same token to exercise the simulated workflow.
 
 ## Implemented
-- Synthetic shipment generator and separate checkout/NDR CatBoost classifiers.
+- Synthetic checkout, NDR, post-call, and delivered-item CatBoost training.
 - SQLite point-in-time cohort joins, time-ordered fitting and calibration, and synthetic holdout metrics.
 - Versioned post-delivery reason taxonomy and offline multi-label evaluation.
 - Hashed Python 3.11 dependency lock and CI for synthetic training and tests.
@@ -27,7 +27,7 @@ Open http://127.0.0.1:8080/docs and authorize with the token. Run python -m engi
 - Intent-to-treat experiment metrics and sample tests.
 
 ## Planned
-VoicERA telephony wiring, product-level return prediction, merchant and courier connectors, production drift alerting, and randomized uplift modelling. See AGENTS.md, docs/architecture.md, and docs/training.md.
+VoicERA telephony wiring, authorized post-call and item model validation, merchant and courier connectors, production drift alerting, and randomized uplift modelling. See AGENTS.md, docs/architecture.md, and docs/training.md.
 
 Upstream: https://github.com/COSS-India/VoicEra and https://huggingface.co/sarvamai/sarvam-30b .
 

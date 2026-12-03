@@ -15,7 +15,7 @@ flowchart TD
  J --> K[Controlled experiment and retraining]
 ```
 
-Prototype: checkout and NDR models only; no automatic call selection. Risk is not intervention uplift. Never interpret probability changes as saved orders.
+The prototype trains four synthetic models. The demo API serves checkout and NDR risk. Post-call and delivered-item artifacts are for offline experiments. There is no automatic call selection.
 
 ## Data contracts
 

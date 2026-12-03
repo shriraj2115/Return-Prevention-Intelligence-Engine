@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from engine.cohorts import Event, append_events, initialize, training_rows
-from engine.train import temporal_partitions
+from engine.train import generate, synthetic_events, temporal_partitions
 
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 CHECKOUT = dict(order_value=500, payment_method="COD", previous_orders=0,
@@ -77,6 +77,24 @@ def test_duplicate_event_rolls_back_batch(db):
     with pytest.raises(sqlite3.IntegrityError):
         append_events(db, [first, first])
     assert db.execute("SELECT count(*) FROM cohort_event_v1").fetchone() == (0,)
+
+
+def test_synthetic_call_and_item_predictions_stay_in_their_eligible_cohorts(db):
+    append_events(db, synthetic_events(generate(n=240), START))
+    cutoff = START + timedelta(days=4)
+    ndr_rows = {row["entity_id"]: row for row in training_rows(db, "ndr", cutoff)}
+    calls = list(training_rows(db, "post_call", cutoff))
+    assert calls
+    for row in calls:
+        ndr = ndr_rows[row["entity_id"]]
+        assert ndr["predicted_at"] < row["predicted_at"] < row["label_known_at"]
+        assert row["target"] == ndr["target"]
+
+    delivered_count = sum(row["target"] == 0 for row in training_rows(db, "checkout", cutoff))
+    items = list(training_rows(db, "delivered_item", cutoff))
+    assert len(items) == delivered_count
+    assert not list(training_rows(db, "delivered_item", START + timedelta(days=1)))
+    assert {row["target"] for row in items} == {0, 1}
 
 
 def test_temporal_partitions_use_labels_known_before_next_boundary(db):
