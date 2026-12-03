@@ -226,3 +226,26 @@ The [UCI Online Retail II dataset](https://archive.ics.uci.edu/dataset/502/onlin
 provides dated retail transactions and cancellation invoices. It lacks
 delivery confirmations and verified return dispositions for this project’s
 shipment and delivered-item targets.
+
+### Fresh August holdout
+
+Run `python -m engine.olist_benchmark data/olist.zip --challenge --output artifacts/olist/challenge.json`.
+The challenge reserves 4,784 eligible orders purchased August 1–17, 2018,
+with 60 days of follow-up. The updated recipes use only earlier purchases
+whose observation windows were complete before August 1. The promise-only
+baseline estimates the late rate by promised days and shrinks each group's
+rate toward the fit prevalence with 100 pseudo-observations.
+
+| Recipe | Average precision | Brier loss |
+| --- | ---: | ---: |
+| Constant updated fit prevalence | 0.07609 | 0.07032 |
+| Smoothed promise days | 0.08498 | 0.07051 |
+| Updated CatBoost | 0.06641 | 0.07082 |
+| Recent-only CatBoost | 0.05634 | 0.07496 |
+| Original CatBoost | 0.17675 | 0.06698 |
+
+The original recipe led on both metrics. Adding later eligible training
+orders hurt in this replay, as did restricting fit to recent data. Keep the
+original as the public benchmark reference. The August result covers one
+short period from the same marketplace. The Studio uses its existing
+synthetic models.
