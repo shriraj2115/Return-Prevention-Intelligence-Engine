@@ -1,0 +1,106 @@
+from datetime import datetime, timedelta, timezone
+import sqlite3
+
+import pandas as pd
+import pytest
+
+from engine.cohorts import Event, append_events, initialize, training_rows
+from engine.train import temporal_partitions
+
+START = datetime(2025, 1, 1, tzinfo=timezone.utc)
+CHECKOUT = dict(order_value=500, payment_method="COD", previous_orders=0,
+                estimated_delivery_days=3, address_complete=True)
+NDR = dict(CHECKOUT, delay_days=1, attempts=1, ndr_reason="unknown")
+
+
+@pytest.fixture
+def db(tmp_path):
+    with sqlite3.connect(tmp_path / "events.sqlite") as connection:
+        initialize(connection)
+        yield connection
+    connection.close()
+
+
+def event(event_id, stage, kind, day, *, known=None, merchant="m1",
+          features=None, outcome=None, entity="shared"):
+    return Event(merchant, event_id, entity, stage, kind, START + timedelta(days=day),
+                 START + timedelta(days=day if known is None else known), features, outcome)
+
+
+def test_point_in_time_join_and_shared_shipment_outcome(db):
+    events = [
+        event("checkout-features", "checkout", "feature", 0, features=CHECKOUT),
+        event("checkout", "checkout", "prediction", 1),
+        event("late", "checkout", "feature", 1, known=2, features=dict(CHECKOUT, order_value=800)),
+        event("future", "checkout", "feature", 2, features=dict(CHECKOUT, order_value=900)),
+        event("foreign", "checkout", "feature", 1, merchant="m2", features=dict(CHECKOUT, order_value=999)),
+        event("ndr-features", "ndr", "feature", 2, features=NDR),
+        event("ndr", "ndr", "prediction", 2),
+        event("post-features", "post_call", "feature", 3, features=dict(NDR, evidence={"intent": "accept"})),
+        event("post", "post_call", "prediction", 3),
+        event("result", "checkout", "outcome", 4, known=5, outcome="rto"),
+        event("result", "checkout", "outcome", 4, merchant="m2", outcome="delivered"),
+    ]
+    append_events(db, events)
+    assert list(training_rows(db, "checkout", START + timedelta(days=4))) == []
+    cutoff = START + timedelta(days=5)
+    checkout, = training_rows(db, "checkout", cutoff)
+    ndr, = training_rows(db, "ndr", cutoff)
+    post_call, = training_rows(db, "post_call", cutoff)
+    assert checkout["order_value"] == 500
+    assert checkout["historical_rto_rate"] is None
+    assert checkout["target"] == ndr["target"] == post_call["target"] == 1
+    assert "ndr_reason" not in checkout and "evidence" not in ndr
+    assert post_call["evidence"]["intent"] == "accept"
+
+
+def test_mature_item_and_cancelled_shipment(db):
+    append_events(db, [
+        event("checkout-features", "checkout", "feature", 0, features=CHECKOUT),
+        event("checkout", "checkout", "prediction", 0),
+        event("cancel", "checkout", "outcome", 1, outcome="cancelled"),
+        event("item-features", "delivered_item", "feature", 2,
+              features=dict(CHECKOUT, return_window_days=7)),
+        event("delivery", "delivered_item", "prediction", 2),
+        event("early-return", "delivered_item", "outcome", 3, outcome="returned"),
+        event("item-final", "delivered_item", "outcome", 9, known=10, outcome="returned"),
+    ])
+    assert list(training_rows(db, "delivered_item", START + timedelta(days=9))) == []
+    cutoff = START + timedelta(days=10)
+    item, = training_rows(db, "delivered_item", cutoff)
+    assert item["target"] == 1
+    assert list(training_rows(db, "checkout", cutoff)) == []
+
+
+def test_duplicate_event_rolls_back_batch(db):
+    first = event("first", "checkout", "prediction", 0)
+    with pytest.raises(sqlite3.IntegrityError):
+        append_events(db, [first, first])
+    assert db.execute("SELECT count(*) FROM cohort_event_v1").fetchone() == (0,)
+
+
+def test_temporal_partition_removes_labels_known_after_next_boundary():
+    df = pd.DataFrame({
+        "predicted_at": range(20),
+        "label_known_at": [i + 2 for i in range(20)],
+        "target": [i % 2 for i in range(20)],
+    })
+    train, calibration, test = temporal_partitions(df)
+    assert train.predicted_at.tolist() == list(range(10))
+    assert calibration.predicted_at.tolist() == [12, 13]
+    assert test.predicted_at.tolist() == [16, 17, 18, 19]
+
+
+def test_merchant_monitoring_keeps_small_cohorts_separate():
+    from engine.train import merchant_risk_summary
+
+    frame = pd.DataFrame({
+        "merchant_id": ["m1", "m1", "m2"],
+        "target": [0, 1, 0],
+        "feature": [None, 1, 1],
+    })
+    summary = merchant_risk_summary(frame, [.1, .9, .3], ["feature"])
+    assert summary["m1"]["observed_rate"] == .5
+    assert summary["m1"]["feature_missing_rate"]["feature"] == .5
+    assert summary["m2"]["count"] == 1
+    assert summary["m2"]["brier"] == pytest.approx(.09)

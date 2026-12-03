@@ -18,6 +18,8 @@ flowchart TD
 Prototype: checkout and NDR models only; no automatic call selection. Risk is not intervention uplift. Never interpret probability changes as saved orders.
 
 ## Data contracts
+
+See [synthetic training and event contracts](training.md) for the SQLite schema, cohort joins, and temporal evaluation.
 Use merchant-scoped pseudonymous shipment/order-item keys. Store event_time and ingestion_time. Features must be calculated as of the prediction timestamp. Checkout features: amount, payment mode, history counts and rates, SKU return rate, route RTO rate, estimated transit, address completeness. NDR adds delay, attempts and reported reason only after NDR. Use mature final outcomes for labels; pre-dispatch cancellations are separate outcomes. Post-delivery item model will use completed return-policy observation windows. Do not treat missing history as adverse evidence.
 
 Voice evidence: explicit intent, reason, requested date/window, source turn and review status (latter two planned). Address changes require separate secure verified operational data, not ML features. Never infer deception or creditworthiness from voice. Use null/unknown and clarification for ambiguous statements.

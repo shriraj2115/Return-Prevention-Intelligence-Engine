@@ -1,0 +1,81 @@
+# Synthetic training and validation
+
+Run from the repository root with Python 3.11. Install the hashed dependency lock
+using `python -m pip install --require-hashes -r requirements.lock`. The lock
+and CI job target Python 3.11 on Linux. To refresh the lock, run
+`uv pip compile requirements.txt --python-version 3.11 --generate-hashes -o requirements.lock`
+and repeat the CI commands.
+
+`python -m engine.train` generates seeded fictional events and writes
+`artifacts/synthetic.sqlite`, two CatBoost models, and
+`artifacts/evaluation.json`. Run training with a single writer in the local demo.
+Restart the API after training to reload its cached models.
+`python -m pytest -q` runs the automated suite.
+
+## Local event contract
+
+`engine.cohorts` owns version 1 of the SQLite schema. Submit a batch of events
+using `append_events`. Events have merchant-scoped event and entity IDs,
+a stage, a kind, and timezone-aware occurrence and ingestion timestamps.
+Use pseudonymous shipment IDs for checkout, NDR, and post-call. Use
+pseudonymous order-item IDs for delivered items. A duplicate merchant and
+event ID rejects the batch. Corrections use new event IDs and retain their
+actual ingestion time.
+
+| Stage | Feature snapshot | Label |
+| --- | --- | --- |
+| Checkout | Checkout fields | Shared terminal shipment outcome |
+| NDR | Checkout fields and NDR context | Shared terminal shipment outcome |
+| Post-call | NDR fields and structured conversation evidence | Shared terminal shipment outcome |
+| Delivered item | Checkout fields and effective return-window length in days | Explicit final returned or kept disposition |
+
+Record terminal shipment outcomes at stage `checkout` for the corresponding
+shipment entity. Exclude cancellations from all shipment model cohorts.
+For delivered items, use delivery as the prediction timestamp and emit the
+final disposition at or after the end of the item’s return window. An earlier
+return-request event or an absent return event cannot establish a final label.
+
+Each cohort uses the first prediction per merchant and entity at that stage.
+The join selects the most recent stage snapshot whose occurrence and ingestion
+timestamps are both at or before the prediction timestamp. It selects the
+latest outcome available at the evaluation cutoff and excludes missing,
+premature, or ineligible rows. The store expects the producer to compute
+historical rates from information available at snapshot time. It currently
+validates and joins snapshots. The synthetic generator supplies fixture rates.
+
+## Experiment
+
+Checkout and NDR are the trained stages. The post-call and delivered-item
+cohorts have contract tests and await modeled datasets. The first 60% of
+prediction timestamps are for fitting, the next 20% for logistic calibration,
+and the last 20% for evaluation. The fit and calibration windows exclude
+examples whose final label was unavailable before the next window starts.
+The report includes class prevalence, average precision, and Brier scores
+before and after calibration. Scores describe the seeded generator.
+Changes in these metrics cannot establish intervention impact. The report also
+breaks down sample count, outcome rate, mean risk, Brier score, and feature
+missingness by merchant for the calibration and test windows. These are
+descriptive drift indicators. The calibration window is a fitted reference,
+and the synthetic run covers one merchant. Production alert thresholds
+require authorized data and minimum sample sizes.
+
+`engine.return_reasons` defines a versioned multi-label post-delivery taxonomy
+and offline evaluation from paired reference and predicted labels. It reports
+exact match, micro-F1, and per-reason precision, recall, F1, and support.
+Unknown has an explicit label. The evaluation contract is exercised with
+fixtures. Sarvam extraction still uses the existing shipment conversation
+schema, and multilingual extraction quality has yet to be measured.
+
+## Recorded verification
+
+Python 3.11.18, seed 42, synthetic events only. Two successive runs produced
+identical evaluation JSON.
+
+| Stage | Holdout rows | Average precision | Brier before | Brier after |
+| --- | ---: | ---: | ---: | ---: |
+| Checkout | 2,400 | 0.28284 | 0.14307 | 0.14303 |
+| NDR | 669 | 0.71911 | 0.22256 | 0.22347 |
+
+The NDR calibrator increased Brier loss on its held-out window. Keep that
+comparison visible when evaluating future calibration methods. The original
+checkout passed 7 tests. The updated suite passed 19 tests.

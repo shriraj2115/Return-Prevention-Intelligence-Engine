@@ -7,7 +7,7 @@ Experimental India-focused e-commerce intelligence system: predict shipment risk
     python -m venv .venv
     # Windows: .venv\Scripts\Activate.ps1
     # Linux/macOS: source .venv/bin/activate
-    pip install -r requirements.txt
+    python -m pip install --require-hashes -r requirements.lock
     python -m engine.train
     python -m pytest -q
     # Windows PowerShell: $env:ENGINE_TOKEN = "replace-with-a-long-local-secret"
@@ -18,14 +18,16 @@ Open http://127.0.0.1:8080/docs and authorize with the token. Run python -m engi
 
 ## Implemented
 - Synthetic shipment generator and separate checkout/NDR CatBoost classifiers.
-- Time-ordered holdout evaluation, PR-AUC and Brier score.
+- SQLite point-in-time cohort joins, time-ordered fitting and calibration, and synthetic holdout metrics.
+- Versioned post-delivery reason taxonomy and offline multi-label evaluation.
+- Hashed Python 3.11 dependency lock and CI for synthetic training and tests.
 - Typed real-time conversation evidence and deterministic next-action policy.
 - Mock courier submission, idempotent within a single running process.
-- Optional OpenAI-compatible inference adapter for self-hosted Sarvam-30B.
+- Optional OpenAI-compatible inference adapter for self-hosted Sarvam-30B and an offline voice-turn simulation. See [voice integration](docs/voice.md).
 - Intent-to-treat experiment metrics and sample tests.
 
 ## Planned
-VoicERA telephony wiring, product-level return prediction, merchant and courier connectors, persistent event storage, calibration and randomized uplift modelling. See AGENTS.md and docs/architecture.md.
+VoicERA telephony wiring, product-level return prediction, merchant and courier connectors, production drift alerting, and randomized uplift modelling. See AGENTS.md, docs/architecture.md, and docs/training.md.
 
 Upstream: https://github.com/COSS-India/VoicEra and https://huggingface.co/sarvamai/sarvam-30b .
 
