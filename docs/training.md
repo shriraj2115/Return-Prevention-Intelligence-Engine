@@ -195,3 +195,34 @@ slice has only one class.
 
 Merchant demonstration models are written to `artifacts/merchant-demo` and
 do not replace the Call Studio defaults. All scores and outcomes are synthetic.
+
+## Public-data delivery benchmark
+
+Download the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
+as `data/olist.zip`, then run `python -m engine.olist_benchmark data/olist.zip`.
+The script reads only status and three timestamps from the orders CSV. It
+records the archive checksum and aggregate metrics in
+`artifacts/olist/evaluation.json`. Source data and generated results stay
+outside Git.
+
+The retrospective target is delivery after the estimated calendar date among
+orders recorded as delivered within 60 days. The model uses the estimated
+delivery interval and the weekday and hour of purchase. The benchmark assumes
+the published estimate represents the original promise. The archive supplies
+no revision or ingestion history to verify that assumption. Cancelled,
+undelivered and later-than-60-day outcomes are outside this cohort.
+
+Fit on 50,073 earlier orders with a complete 60-day observation window before
+April 1, 2018. Evaluate once on 25,759 orders purchased from April through
+July 2018 with complete observation by October 1. The constant baseline uses
+the 5.34% late rate from the fit period. Holdout lateness was 3.84%.
+Average precision rose from 0.03836 to 0.04588, and Brier loss changed from
+0.037112 to 0.037094. The model averaged 5.39% predicted risk and had worse
+Brier loss than the baseline in April, May and July. The small overall gain
+does not justify replacing the Studio models. This benchmark provides no
+direct validation of RTO, post-delivery returns or NDR interventions.
+
+The [UCI Online Retail II dataset](https://archive.ics.uci.edu/dataset/502/online+retail+ii)
+provides dated retail transactions and cancellation invoices. It lacks
+delivery confirmations and verified return dispositions for this project’s
+shipment and delivered-item targets.
