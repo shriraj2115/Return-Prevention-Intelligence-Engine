@@ -2,8 +2,8 @@
 
 Run from the repository root with Python 3.11. Install the hashed dependency lock
 using `python -m pip install --require-hashes -r requirements.lock`. The lock
-and CI job target Python 3.11 on Linux. To refresh the lock, run
-`uv pip compile requirements.txt --python-version 3.11 --generate-hashes -o requirements.lock`
+includes Windows and Linux dependencies, and CI runs on both platforms. To refresh the lock, run
+`uv pip compile requirements.txt --universal --python-version 3.11 --generate-hashes -o requirements.lock`
 and repeat the CI commands.
 
 `python -m engine.train` generates seeded fictional events and writes
