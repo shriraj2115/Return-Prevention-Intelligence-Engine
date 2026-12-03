@@ -63,9 +63,17 @@ before and after calibration. Scores describe the seeded generator.
 Changes in these metrics cannot establish intervention impact. The report also
 breaks down sample count, outcome rate, mean risk, Brier score, and feature
 missingness by merchant for the calibration and test windows. These are
-descriptive drift indicators. The calibration window is a fitted reference,
-and the synthetic run covers one merchant. Production alert thresholds
+descriptive drift indicators. The calibration window is a fitted reference.
+The report includes changes in COD share, observed outcome rate, mean risk,
+Brier loss, and feature missingness. Each merchant has counts for both windows.
+A missing window yields a null comparison. Production alert thresholds
 require authorized data and minimum sample sizes.
+
+Run the multi-merchant scenario separately with
+`python -m engine.train --shifted-merchant --output artifacts/shifted`.
+The second merchant starts with a 60% simulated COD probability and moves to
+90% in its final 20% of checkout timestamps. Both merchants share the temporal
+split within each stage, and the report compares each merchant separately.
 
 `engine.return_reasons` defines a versioned multi-label post-delivery taxonomy
 and offline evaluation from paired reference and predicted labels. It reports
@@ -106,3 +114,10 @@ stages. The models and baselines remain offline experiments.
 | Delivered item | 1,959 | 0.13425 | 0.20931 | 0.11648 | 0.11452 | 0.11512 |
 
 Windows with Python 3.11.9 passed all 20 tests.
+
+In the two-merchant checkout experiment, both merchants had 2,160 calibration
+and 2,400 test rows. COD share changed by +0.05 percentage points for the
+reference merchant and +28.97 points for the shifted merchant. Observed RTO
+rates changed by +0.04 and +2.84 points, respectively. On the pooled NDR
+holdout, Brier loss moved from 0.21970 before calibration to 0.21997 after.
+The single-merchant and shifted runs exercise monitoring under synthetic conditions.

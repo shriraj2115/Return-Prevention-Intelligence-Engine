@@ -1,4 +1,5 @@
 """Synthetic training only: labels are simulated, not merchant evidence."""
+import argparse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
@@ -22,9 +23,10 @@ POST_CALL = NDR + ["call_intent", "call_reason", "call_window"]
 DELIVERED_ITEM = list(DeliveredItemFeatures.model_fields)
 CAT = ["payment_method", "ndr_reason", "call_intent", "call_reason", "call_window"]
 
-def generate(n=12000, seed=42):
+def generate(n=12000, seed=42, *, cod_shift=False):
     rng = np.random.default_rng(seed)
-    cod = rng.random(n) < .6
+    cod_probability = np.where(np.arange(n) >= n * .8, .9, .6) if cod_shift else .6
+    cod = rng.random(n) < cod_probability
     prev = rng.poisson(4, n)
     hist = rng.beta(2, 10, n)
     sku = rng.beta(2, 12, n)
@@ -49,8 +51,8 @@ def generate(n=12000, seed=42):
     frame["has_ndr"] = ndr
     return frame
 
-def synthetic_events(df, start):
-    rng = np.random.default_rng(43)
+def synthetic_events(df, start, *, merchant="synthetic", seed=43):
+    rng = np.random.default_rng(seed)
     for index, row in enumerate(df.to_dict("records")):
         entity = f"shipment-{index}"
         checkout_at = start + timedelta(minutes=index)
@@ -60,11 +62,11 @@ def synthetic_events(df, start):
             if stage == "ndr" and not row["has_ndr"]:
                 continue
             features = {name: None if pd.isna(row[name]) else row[name] for name in columns}
-            yield Event("synthetic", f"{entity}:{stage}:features", entity, stage,
+            yield Event(merchant, f"{entity}:{stage}:features", entity, stage,
                         "feature", at, at, features)
-            yield Event("synthetic", f"{entity}:{stage}:prediction", entity, stage,
+            yield Event(merchant, f"{entity}:{stage}:prediction", entity, stage,
                         "prediction", at, at)
-        yield Event("synthetic", f"{entity}:outcome", entity, "checkout", "outcome",
+        yield Event(merchant, f"{entity}:outcome", entity, "checkout", "outcome",
                     closed_at, closed_at, outcome="rto" if row["is_rto"] else "delivered")
         if row["has_ndr"] and rng.random() < .75:
             call_at = ndr_at + timedelta(minutes=30)
@@ -79,9 +81,9 @@ def synthetic_events(df, start):
                 "requested_window": "evening" if intent == "reschedule" else "unknown",
             }
             features = {name: None if pd.isna(row[name]) else row[name] for name in NDR}
-            yield Event("synthetic", f"{entity}:call:features", entity, "post_call",
+            yield Event(merchant, f"{entity}:call:features", entity, "post_call",
                         "feature", call_at, call_at, dict(features, evidence=evidence))
-            yield Event("synthetic", f"{entity}:call:prediction", entity, "post_call",
+            yield Event(merchant, f"{entity}:call:prediction", entity, "post_call",
                         "prediction", call_at, call_at)
         if not row["is_rto"]:
             item = f"item-{index}"
@@ -89,11 +91,11 @@ def synthetic_events(df, start):
             mature_at = closed_at + timedelta(days=days, minutes=1)
             features = {name: None if pd.isna(row[name]) else row[name] for name in CHECKOUT}
             returned = rng.random() < .04 + .55 * row["sku_return_rate"] + .02 * days
-            yield Event("synthetic", f"{item}:features", item, "delivered_item", "feature",
+            yield Event(merchant, f"{item}:features", item, "delivered_item", "feature",
                         closed_at, closed_at, dict(features, return_window_days=days))
-            yield Event("synthetic", f"{item}:prediction", item, "delivered_item",
+            yield Event(merchant, f"{item}:prediction", item, "delivered_item",
                         "prediction", closed_at, closed_at)
-            yield Event("synthetic", f"{item}:outcome", item, "delivered_item", "outcome",
+            yield Event(merchant, f"{item}:outcome", item, "delivered_item", "outcome",
                         mature_at, mature_at, outcome="returned" if returned else "kept")
 
 
@@ -143,9 +145,32 @@ def merchant_risk_summary(frame, probabilities, features):
             "mean_predicted_risk": float(group.probability.mean()),
             "brier": float(brier_score_loss(group.target, group.probability)),
             "feature_missing_rate": group[features].isna().mean().to_dict(),
+            "cod_rate": float(group.payment_method.eq("COD").mean()),
         }
         for merchant, group in scored.groupby("merchant_id", sort=True)
     }
+
+
+def merchant_window_changes(monitoring):
+    reference, later = monitoring["calibration"], monitoring["test"]
+    changes = {}
+    for merchant in sorted(reference.keys() | later.keys()):
+        before, after = reference.get(merchant), later.get(merchant)
+        changes[merchant] = {
+            "reference_count": before["count"] if before else 0,
+            "test_count": after["count"] if after else 0,
+            "delta": None,
+        }
+        if before and after:
+            changes[merchant]["delta"] = {
+                metric: after[metric] - before[metric]
+                for metric in ("cod_rate", "observed_rate", "mean_predicted_risk", "brier")
+            }
+            changes[merchant]["delta"]["feature_missing_rate"] = {
+                feature: value - before["feature_missing_rate"][feature]
+                for feature, value in after["feature_missing_rate"].items()
+            }
+    return changes
 
 
 def train_one(partitions, features, model_path):
@@ -182,15 +207,23 @@ def train_one(partitions, features, model_path):
 
 
 def main():
-    ARTIFACTS.mkdir(exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ARTIFACTS)
+    parser.add_argument("--shifted-merchant", action="store_true",
+                        help="include a second synthetic merchant with a late COD shift")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
     cutoff = start + timedelta(days=12)
     # Stage outputs so a fit failure leaves the preceding run on disk.
-    with TemporaryDirectory(dir=ARTIFACTS) as build_dir:
+    with TemporaryDirectory(dir=args.output) as build_dir:
         staging = Path(build_dir)
         with closing(sqlite3.connect(staging / "synthetic.sqlite")) as db:
             initialize(db)
             append_events(db, synthetic_events(generate(), start))
+            if args.shifted_merchant:
+                shifted = generate(seed=84, cod_shift=True)
+                append_events(db, synthetic_events(shifted, start, merchant="synthetic-shift", seed=85))
             stages = {
                 stage: train_one(
                     temporal_partitions(db, stage, cutoff), features, staging / f"{stage}.cbm"
@@ -212,11 +245,15 @@ def main():
                 "brier": float(brier_score_loss(holdout.target, constant)),
             }
         report = {"data": "synthetic", "seed": 42, "label_cutoff": cutoff.isoformat(), "stages": stages}
+        if args.shifted_merchant:
+            report["shifted_merchant_seed"] = 84
+        for stage in stages.values():
+            stage["merchant_window_changes"] = merchant_window_changes(stage["merchant_monitoring"])
         output = json.dumps(report, indent=2) + "\n"
         (staging / "evaluation.json").write_text(output, encoding="utf-8")
         for artifact in ("checkout.cbm", "ndr.cbm", "post_call.cbm", "post_call_baseline.cbm",
                          "delivered_item.cbm", "synthetic.sqlite", "evaluation.json"):
-            (staging / artifact).replace(ARTIFACTS / artifact)
+            (staging / artifact).replace(args.output / artifact)
     print(output, end="")
 
 

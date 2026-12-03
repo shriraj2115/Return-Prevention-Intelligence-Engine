@@ -121,15 +121,21 @@ def test_temporal_partitions_use_labels_known_before_next_boundary(db):
 
 
 def test_merchant_monitoring_keeps_small_cohorts_separate():
-    from engine.train import merchant_risk_summary
+    from engine.train import merchant_risk_summary, merchant_window_changes
 
     frame = pd.DataFrame({
         "merchant_id": ["m1", "m1", "m2"],
         "target": [0, 1, 0],
         "feature": [None, 1, 1],
+        "payment_method": ["COD", "prepaid", "COD"],
     })
     summary = merchant_risk_summary(frame, [.1, .9, .3], ["feature"])
     assert summary["m1"]["observed_rate"] == .5
     assert summary["m1"]["feature_missing_rate"]["feature"] == .5
     assert summary["m2"]["count"] == 1
     assert summary["m2"]["brier"] == pytest.approx(.09)
+    later = merchant_risk_summary(frame.iloc[[0]], [.2], ["feature"])
+    changes = merchant_window_changes({"calibration": summary, "test": later})
+    assert changes["m1"]["delta"]["cod_rate"] == .5
+    assert changes["m1"]["delta"]["feature_missing_rate"]["feature"] == .5
+    assert changes["m2"] == {"reference_count": 1, "test_count": 0, "delta": None}
