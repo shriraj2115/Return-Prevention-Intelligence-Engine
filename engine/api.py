@@ -3,13 +3,19 @@ import os
 import secrets
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from threading import Lock
 import pandas as pd
 from catboost import CatBoostClassifier
 from fastapi import FastAPI, Depends, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from .schema import CheckoutFeatures, NDRFeatures, DecisionRequest, MockSubmission
+from .cohorts import PostCallFeatures
 from .decision import decide
+from .studio_cases import catalog, extract_case
+from .train import flatten_call_evidence
 from .sarvam import extract
 from pydantic import BaseModel, Field
 
@@ -31,6 +37,8 @@ def load_model(stage):
 
 def predict(stage, f):
     row = pd.DataFrame([f.model_dump()])
+    if stage == "post_call":
+        row = flatten_call_evidence(row)
     for col in ("historical_rto_rate","sku_return_rate","route_rto_rate"):
         row[col] = pd.to_numeric(row[col], errors="coerce")
     p = load_model(stage).predict_proba(row)[0,1]
@@ -44,6 +52,11 @@ def checkout(f: CheckoutFeatures): return predict("checkout", f)
 
 @app.post("/v1/risk/ndr", dependencies=[Depends(authorized)])
 def ndr(f: NDRFeatures): return predict("ndr", f)
+
+@app.post("/v1/risk/post-call", dependencies=[Depends(authorized)])
+def post_call(f: PostCallFeatures):
+    return predict("post_call", f)
+
 
 @app.post("/v1/decide", dependencies=[Depends(authorized)])
 def decision(r: DecisionRequest): return decide(r)
@@ -77,3 +90,29 @@ def mock_submit(r: MockSubmission):
             "courier_contacted":False}
         receipts[r.idempotency_key]=(payload,receipt)
         return receipt
+
+
+STUDIO_DIR = Path(__file__).with_name("studio")
+app.mount("/studio/assets", StaticFiles(directory=STUDIO_DIR), name="studio-assets")
+
+
+@app.get("/studio", include_in_schema=False)
+def studio():
+    return FileResponse(STUDIO_DIR / "index.html")
+
+
+@app.get("/v1/studio/cases", dependencies=[Depends(authorized)])
+def studio_cases():
+    return catalog()
+
+
+class StudioTurn(Transcript):
+    case_id: Literal["retry", "dispute", "unclear"]
+
+
+@app.post("/v1/studio/extract", dependencies=[Depends(authorized)])
+def studio_extract(turn: StudioTurn):
+    try:
+        return extract_case(turn.case_id, turn.text)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error

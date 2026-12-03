@@ -32,3 +32,11 @@ VoicERA telephony wiring, authorized post-call and item model validation, mercha
 Upstream: https://github.com/COSS-India/VoicEra and https://huggingface.co/sarvamai/sarvam-30b .
 
 **Prototype only.** All generated data are fictional. No live calls, real courier writes, production authorization or demonstrated savings. Local single-process demo, not a multi-tenant service. This public repository must contain no personal data, secrets or confidential research. Open weights do not make hosting, speech services or telephony free. Confirm upstream licenses and deployment compatibility before use.
+
+## Hackathon call studio
+
+After training and starting the local API, open http://127.0.0.1:8080/studio
+and enter the same local `ENGINE_TOKEN`. Select a customer scenario and
+run the turn. The studio displays both model scores, the extracted JSON,
+the policy reply, and a mock receipt after explicit confirmation when eligible.
+See [studio REST flow](docs/studio.md).

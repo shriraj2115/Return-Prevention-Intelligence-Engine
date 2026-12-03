@@ -121,16 +121,17 @@ def temporal_partitions(db, stage, cutoff):
     return partitions
 
 
+def flatten_call_evidence(frame):
+    return frame.drop(columns=["evidence"]).assign(
+        call_intent=frame.evidence.str["intent"],
+        call_reason=frame.evidence.str["reason"],
+        call_window=frame.evidence.str["requested_window"],
+    )
+
+
 def post_call_inputs(partitions):
     """Flatten structured evidence to categorical inputs available at call time."""
-    return [
-        frame.assign(
-            call_intent=frame.evidence.str["intent"],
-            call_reason=frame.evidence.str["reason"],
-            call_window=frame.evidence.str["requested_window"],
-        )
-        for frame in partitions
-    ]
+    return [flatten_call_evidence(frame) for frame in partitions]
 
 
 def merchant_risk_summary(frame, probabilities, features):
