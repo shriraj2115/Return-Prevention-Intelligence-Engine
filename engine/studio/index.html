@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Call Studio · Return Prevention</title>
+  <link rel="stylesheet" href="/studio/assets/studio.css">
+  <script type="module" src="/studio/assets/studio.js"></script>
+</head>
+<body>
+  <header><div class="brand"><i></i> Return Prevention <span>/ Call Studio</span></div><span class="badge">Synthetic sandbox</span></header>
+  <main>
+    <section class="intro">
+      <div><h1>Call intelligence</h1><p>Follow a failed delivery from customer turn to courier decision.</p></div>
+      <form id="connection">
+        <label for="token">Local engine token</label>
+        <div class="controls"><input id="token" type="password" required minlength="16" autocomplete="off"><button>Connect</button></div>
+      </form>
+    </section>
+    <div class="status" id="status" role="status">Connect to your local engine to start a simulated call.</div>
+    <div class="layout">
+      <section class="panel call">
+        <div class="panel-head"><h2>Simulated call</h2><span class="badge" id="shipment">No shipment</span></div>
+        <div class="call-body">
+          <label for="scenario">Customer scenario</label>
+          <select id="scenario" disabled></select>
+          <button id="run" disabled>Run customer turn <span aria-hidden="true">↗</span></button>
+          <div class="transcript" aria-live="polite" id="transcript"><p class="muted">The transcript will appear here.</p></div>
+        </div>
+      </section>
+      <section class="panel pipeline">
+        <div class="panel-head"><h2>Intelligence pipeline</h2><span class="badge" id="pipeline-state">Waiting</span></div>
+        <div class="stages">
+          <div class="stage" id="stage-ndr"><span class="node"></span><div><h3>Shipment risk</h3><p>CatBoost · Before the call</p></div><output>—</output></div>
+          <div class="stage" id="stage-extract"><span class="node"></span><div><h3>Structured evidence</h3><p>Scripted extraction · JSON schema</p></div><output>—</output></div>
+          <div class="stage" id="stage-post"><span class="node"></span><div><h3>Risk with call evidence</h3><p>CatBoost · Post-call feature set</p></div><output>—</output></div>
+          <div class="stage" id="stage-policy"><span class="node"></span><div><h3>Action policy</h3><p>Shipment state · Customer intent · Courier capability</p></div><output>—</output></div>
+        </div>
+        <p class="note">Risk estimates come from separate synthetic models. Their difference is not an estimate of prevented returns.</p>
+      </section>
+      <section class="panel payloads">
+        <div class="panel-head"><h2>REST activity</h2><span class="badge" id="request-count">0 requests</span></div>
+        <div id="trace" class="trace"><p class="muted">Requests and JSON responses appear as each stage completes.</p></div>
+      </section>
+      <section class="panel action">
+        <div class="panel-head"><h2>Next action</h2><span class="badge" id="action-label">Waiting</span></div>
+        <div class="action-body">
+          <p id="action-copy" class="muted">The policy reply and any confirmation required will appear here.</p>
+          <div class="controls">
+            <button id="speak" class="secondary" disabled>Play agent reply</button>
+            <button id="confirm" hidden>Simulate customer confirmation</button>
+          </div>
+          <p id="receipt" role="status"></p>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
