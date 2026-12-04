@@ -344,9 +344,10 @@ All 29 tests passed.
 ## Local India order-line benchmark
 
 Run `python -m engine.india_returns_benchmark data/india_ecommerce_orders_returns.csv --observed-through 2026-09-30`.
-The [likely public source](https://www.kaggle.com/datasets/abirambharathisa/india-e-commerce-orders-and-returns-2024-2026)
-has matching dataset dimensions. Merchant provenance and complete observation
-through September 30 are unverified. Treat the result as an exploratory benchmark.
+The [Kaggle publisher](https://www.kaggle.com/datasets/abirambharathisa/india-e-commerce-orders-and-returns-2024-2026)
+describes the marketplace and records as synthetic and releases them under
+CC0. This benchmark measures behavior on the generated dataset. Complete
+observation through September 30 remains an evaluation assumption.
 
 The target is a recorded request within ten calendar days of delivery, including
 requests later rejected. Cancelled and RTO items are outside this cohort.

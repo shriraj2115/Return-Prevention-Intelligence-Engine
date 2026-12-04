@@ -68,7 +68,7 @@ def main():
         }
 
     report = {
-        "provenance": "unverified",
+        "provenance": "synthetic_kaggle_india_ecommerce",
         "target": "recorded_return_request_within_10_calendar_days",
         "split": SPLIT.date().isoformat(),
         "assumed_observed_through": args.observed_through.date().isoformat(),
