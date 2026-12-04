@@ -1,7 +1,10 @@
 import pandas as pd
 import pytest
 
-from engine.fashion_benchmark import CATEGORIES, JOIN_KEYS, attach_competition_labels, prepare
+from engine.fashion_benchmark import (
+    BASKET_FEATURES, CATEGORIES, JOIN_KEYS, LINE_FEATURES,
+    attach_competition_labels, prepare, return_risk_slices,
+)
 
 
 def test_basket_features_use_checkout_lines_and_keep_purchase_dates_separate():
@@ -38,3 +41,19 @@ def test_competition_labels_join_by_key_and_reject_ambiguous_or_missing_matches(
         attach_competition_labels(lines, pd.concat([labels, labels.iloc[:1]]))
     with pytest.raises(ValueError, match="within ordered quantities"):
         attach_competition_labels(lines, labels.assign(returnQuantity=3))
+
+
+def test_article_slices_use_fit_membership_and_cover_each_row_once():
+    train = pd.DataFrame({"articleID": ["old", None]})
+    holdout = pd.DataFrame({
+        "articleID": ["old", "old", "new", "new", None, "new"],
+        "article_size_count": [1, 2, 1, 2, 1, 0],
+    })
+    slices = pd.DataFrame(return_risk_slices(train, holdout))
+    assert slices.idxmax(axis=1).tolist() == [
+        "fit_article_single_size", "fit_article_multiple_sizes",
+        "new_article_single_size", "new_article_multiple_sizes",
+        "unknown_article_or_size", "unknown_article_or_size",
+    ]
+    assert slices.sum(axis=1).eq(1).all()
+    assert "articleID" not in LINE_FEATURES + BASKET_FEATURES

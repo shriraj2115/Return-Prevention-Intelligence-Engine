@@ -40,7 +40,7 @@ def prepare(lines):
     lines[CATEGORIES] = lines[CATEGORIES].fillna("unknown")
     lines["weekday"] = lines.orderDate.dt.dayofweek
     lines["target"] = lines.returnQuantity.gt(0).astype(int)
-    return lines[["orderDate", "target", *LINE_FEATURES, *BASKET_FEATURES]]
+    return lines[["orderDate", "articleID", "target", *LINE_FEATURES, *BASKET_FEATURES]]
 
 
 def fit_scores(train, holdout, features):
@@ -54,9 +54,36 @@ def fit_scores(train, holdout, features):
 
 def metrics(labels, scores):
     return {
-        "average_precision": float(average_precision_score(labels, scores)),
+        "average_precision": float(average_precision_score(labels, scores)) if labels.nunique() == 2 else None,
         "brier": float(brier_score_loss(labels, scores)),
         "mean_risk": float(np.mean(scores)),
+    }
+
+
+def slice_metrics(holdout, scores, slices):
+    report = {}
+    for name, mask in slices.items():
+        labels = holdout.target[mask]
+        if len(labels):
+            report[name] = {
+                "rows": len(labels),
+                "return_rate": float(labels.mean()),
+                "models": {model: metrics(labels, score[mask]) for model, score in scores.items()},
+            }
+    return report
+
+
+def return_risk_slices(train, holdout):
+    known_article = holdout.articleID.isin(train.articleID.dropna().unique())
+    new_article = holdout.articleID.notna() & ~known_article
+    multi_size = holdout.article_size_count.gt(1)
+    single_size = holdout.article_size_count.eq(1)
+    return {
+        "fit_article_single_size": known_article & single_size,
+        "fit_article_multiple_sizes": known_article & multi_size,
+        "new_article_single_size": new_article & single_size,
+        "new_article_multiple_sizes": new_article & multi_size,
+        "unknown_article_or_size": holdout.articleID.isna() | ~(single_size | multi_size),
     }
 
 
@@ -105,16 +132,10 @@ def main():
         "holdout_rows": len(holdout),
         "holdout_return_rate": float(holdout.target.mean()),
         "overall": {name: metrics(holdout.target, score) for name, score in scores.items()},
-        "by_month": {},
+        "by_article_and_sizes": slice_metrics(holdout, scores, return_risk_slices(train, holdout)),
     }
     months = holdout.orderDate.dt.strftime("%Y-%m")
-    for month in sorted(months.unique()):
-        mask = months.eq(month)
-        report["by_month"][month] = {
-            "rows": int(mask.sum()),
-            "return_rate": float(holdout.target[mask].mean()),
-            "models": {name: metrics(holdout.target[mask], score[mask]) for name, score in scores.items()},
-        }
+    report["by_month"] = slice_metrics(holdout, scores, {month: months.eq(month) for month in sorted(months.unique())})
     output = json.dumps(report, indent=2) + "\n"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(output, encoding="utf-8")

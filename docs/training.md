@@ -315,3 +315,28 @@ The basket recipe led on both metrics every month. Its mean prediction was
 improvement in a later period from the same retailer. A different merchant
 and verified label availability remain necessary to assess portability and
 point-in-time readiness. All 28 tests passed.
+
+### New-article and basket-size diagnostics
+
+Both reports now break out results by whether an article appears in the fit
+cohort and whether the same article and color was ordered in multiple sizes.
+The slices are disjoint. Rows with missing article or size information are
+reported separately when present. Article identifiers are used to check fit
+membership and assemble basket features. They are excluded from model inputs.
+The diagnostic reuses the existing holdouts and model settings.
+
+On the competition holdout, 95.2% of lines belonged to articles outside the
+fit cohort. The basket model improved both metrics in all four slices.
+
+| Article and size combination | Lines | Item-only AP | Basket AP | Item-only Brier | Basket Brier |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Seen article, one size | 14,981 | 0.5428 | 0.5660 | 0.1962 | 0.1897 |
+| Seen article, multiple sizes | 989 | 0.7410 | 0.7549 | 0.2779 | 0.2198 |
+| New article, one size | 275,075 | 0.6049 | 0.6600 | 0.2403 | 0.2294 |
+| New article, multiple sizes | 43,361 | 0.7952 | 0.8105 | 0.2197 | 0.1813 |
+
+The largest slice, new articles ordered in one size, averaged 50.04%
+predicted risk versus 52.05% observed. The smaller seen-article,
+multiple-size slice averaged 64.85% predicted versus 61.17% observed.
+These gaps describe group averages and do not quantify individual uncertainty.
+All 29 tests passed.
