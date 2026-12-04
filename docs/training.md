@@ -340,3 +340,32 @@ predicted risk versus 52.05% observed. The smaller seen-article,
 multiple-size slice averaged 64.85% predicted versus 61.17% observed.
 These gaps describe group averages and do not quantify individual uncertainty.
 All 29 tests passed.
+
+## Local India order-line benchmark
+
+Run `python -m engine.india_returns_benchmark data/india_ecommerce_orders_returns.csv --observed-through 2026-09-30`.
+The [likely public source](https://www.kaggle.com/datasets/abirambharathisa/india-e-commerce-orders-and-returns-2024-2026)
+has matching dataset dimensions. Merchant provenance and complete observation
+through September 30 are unverified. Treat the result as an exploratory benchmark.
+
+The target is a recorded request within ten calendar days of delivery, including
+requests later rejected. Cancelled and RTO items are outside this cohort.
+Fitting uses 104,599 delivered items whose ten-day windows ended before
+January 1, 2026. The holdout contains 45,993 items ordered from January 1
+onward with an assumed complete ten-day window. Both models are scored on
+this delivered cohort. The delivery variant adds elapsed delivery time to
+the checkout fields. The evaluation uses no customer IDs, demographics,
+post-delivery reviews, refund data or final status as model features.
+
+| Recipe | Average precision | Brier loss |
+| --- | ---: | ---: |
+| Constant fit prevalence | 0.12578 | 0.11009 |
+| Smoothed category baseline | 0.21460 | 0.10380 |
+| Checkout fields | 0.25821 | 0.10237 |
+| Delivery fields | 0.26479 | 0.10203 |
+
+The delivery-field model averaged 12.99% predicted versus 12.58% observed.
+The CSV has final RTO status but lacks failed-attempt timestamps, so this
+benchmark does not validate the Studio's failed-delivery workflow.
+The aggregate report is written to `artifacts/india-returns/evaluation.json`.
+The source CSV and generated report stay outside Git. All 30 tests passed.
