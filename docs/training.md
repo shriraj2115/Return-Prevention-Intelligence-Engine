@@ -249,3 +249,43 @@ orders hurt in this replay, as did restricting fit to recent data. Keep the
 original as the public benchmark reference. The August result covers one
 short period from the same marketplace. The Studio uses its existing
 synthetic models.
+
+## Public fashion item-return benchmark
+
+The [Data Mining Cup 2016 participant write-up](https://github.com/jlyang1990/Data_Mining_Cup_2016)
+describes anonymized fashion orders with returned quantities. Download the
+[archived competition files](https://www.kaggle.com/datasets/oscarm524/predicting-returns-of-discounted-articles-sales)
+to `data/dmc2016.zip` and run
+`python -m engine.fashion_benchmark data/dmc2016.zip`.
+
+The target is whether at least one unit on a purchased line was returned.
+The experiment fits on purchases before April 2015, leaves April through
+June unused, and tests on July through September 2015 from the labeled
+historical file. The archive does not record when return labels became
+available. The three-month gap reduces that concern but cannot verify
+point-in-time label maturity. This is a retrospective checkout benchmark.
+
+The constant and smoothed product-group baselines use fit labels only.
+CatBoost uses checkout-side line attributes. Its basket variant also uses
+the quantity across the order and the distinct sizes for the same article
+and color in that order. The benchmark calculates those features before any
+return-label filtering. It uses anonymous order and article keys only to
+group rows. Customer IDs are never read. It writes aggregate metrics and
+the archive checksum under `artifacts/fashion`. The archive and artifacts
+stay outside Git.
+
+On Windows with Python 3.11.9, the fit set contained 1,539,947 lines. The
+holdout contained 361,862 lines, with a 52.06% observed return rate.
+
+| Recipe | Average precision | Brier loss |
+| --- | ---: | ---: |
+| Constant fit prevalence | 0.52064 | 0.24960 |
+| Smoothed product-group rate | 0.58035 | 0.24366 |
+| Line-only CatBoost | 0.62457 | 0.23614 |
+| Basket CatBoost | 0.69493 | 0.22124 |
+
+Basket features improved both metrics in all three months. Keep the basket
+recipe as the research reference for this dataset. Its performance reflects
+one historical fashion retailer and a high-return cohort. The benchmark does
+not measure return prevention, shipment RTO, or cross-merchant performance.
+The test suite passed 27 tests.
