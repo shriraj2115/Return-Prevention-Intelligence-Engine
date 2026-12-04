@@ -289,3 +289,29 @@ recipe as the research reference for this dataset. Its performance reflects
 one historical fashion retailer and a high-return cohort. The benchmark does
 not measure return prevention, shipment RTO, or cross-merchant performance.
 The test suite passed 27 tests.
+
+### Separate competition holdout
+
+Run `python -m engine.fashion_benchmark data/dmc2016.zip --competition-holdout`
+to score the same four recipes on October–December 2015 orders. This uses
+the same pre-April fit window and model settings as the historical benchmark.
+The competition order and label files are joined on order, article, color,
+and size codes with a one-to-one cardinality check. Incomplete keys, missing
+matches, and impossible return quantities fail the run. All 341,098 released
+labels matched before filtering out lines with zero ordered quantity.
+The July–September report stays separate from `artifacts/fashion/competition.json`.
+
+The scored cohort contained 334,406 lines with a 54.17% observed return rate.
+
+| Recipe | Average precision | Brier loss |
+| --- | ---: | ---: |
+| Constant fit prevalence | 0.54172 | 0.24851 |
+| Smoothed product-group rate | 0.59171 | 0.24435 |
+| Line-only CatBoost | 0.63844 | 0.23576 |
+| Basket CatBoost | 0.70523 | 0.22135 |
+
+The basket recipe led on both metrics every month. Its mean prediction was
+52.70%, below the observed 54.17%. This confirms the ranking and Brier
+improvement in a later period from the same retailer. A different merchant
+and verified label availability remain necessary to assess portability and
+point-in-time readiness. All 28 tests passed.

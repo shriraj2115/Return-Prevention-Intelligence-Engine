@@ -13,11 +13,22 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 CATEGORIES = ["productGroup", "sizeCode", "deviceID", "paymentMethod"]
 LINE_FEATURES = ["quantity", "price", "rrp", "weekday", *CATEGORIES]
 BASKET_FEATURES = ["basket_quantity", "article_size_count"]
-COLUMNS = [*CATEGORIES, "quantity", "price", "rrp", "orderDate", "orderID",
-           "articleID", "colorCode", "returnQuantity"]
+JOIN_KEYS = ["orderID", "articleID", "colorCode", "sizeCode"]
+COLUMNS = [*CATEGORIES, "quantity", "price", "rrp", "orderDate", *JOIN_KEYS[:-1]]
 FIT_END = pd.Timestamp("2015-04-01")
 TEST_START = pd.Timestamp("2015-07-01")
 TEST_END = pd.Timestamp("2015-10-01")
+
+
+def attach_competition_labels(lines, labels):
+    if lines[JOIN_KEYS].isna().any().any() or labels[JOIN_KEYS].isna().any().any():
+        raise ValueError("Competition order-line keys must be complete")
+    joined = lines.merge(labels, on=JOIN_KEYS, how="outer", validate="one_to_one", indicator=True)
+    if not joined["_merge"].eq("both").all():
+        raise ValueError("Competition orders and labels must match exactly")
+    if not joined.returnQuantity.between(0, joined.quantity).all():
+        raise ValueError("Competition return quantities must be within ordered quantities")
+    return joined.drop(columns="_merge")
 
 
 def prepare(lines):
@@ -52,15 +63,29 @@ def metrics(labels, scores):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="DMC 2016 data ZIP")
-    parser.add_argument("--output", type=Path, default=Path("artifacts/fashion/evaluation.json"))
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--competition-holdout", action="store_true",
+                        help="score the frozen recipes on the October–December competition orders")
     args = parser.parse_args()
-    with ZipFile(args.archive) as archive, archive.open("orders_train.txt") as source:
-        lines = pd.read_csv(source, sep=";", usecols=COLUMNS, parse_dates=["orderDate"],
-                            dtype=dict.fromkeys(CATEGORIES, "string"))
+    name = "competition" if args.competition_holdout else "evaluation"
+    output_path = args.output or Path("artifacts/fashion") / f"{name}.json"
+    types = dict.fromkeys([*CATEGORIES, *JOIN_KEYS], "string")
+    with ZipFile(args.archive) as archive:
+        with archive.open("orders_train.txt") as source:
+            lines = pd.read_csv(source, sep=";", usecols=[*COLUMNS, "returnQuantity"],
+                                parse_dates=["orderDate"], dtype=types)
+        if args.competition_holdout:
+            with archive.open("orders_class.txt") as source:
+                competition = pd.read_csv(source, sep=";", usecols=COLUMNS,
+                                          parse_dates=["orderDate"], dtype=types)
+            with archive.open("realclass_DMC_2016.txt") as source:
+                labels = pd.read_csv(source, sep=";", usecols=[*JOIN_KEYS, "returnQuantity"], dtype=types)
+            holdout = prepare(attach_competition_labels(competition, labels))
     rows = prepare(lines)
     del lines
     train = rows.loc[rows.orderDate.lt(FIT_END)].sort_values("orderDate", kind="stable")
-    holdout = rows.loc[rows.orderDate.ge(TEST_START) & rows.orderDate.lt(TEST_END)].copy()
+    if not args.competition_holdout:
+        holdout = rows.loc[rows.orderDate.ge(TEST_START) & rows.orderDate.lt(TEST_END)].copy()
     prevalence = float(train.target.mean())
     groups = train.groupby("productGroup").target.agg(["sum", "count"])
     group_rates = (groups["sum"] + 100 * prevalence) / (groups["count"] + 100)
@@ -74,6 +99,7 @@ def main():
         checksum = hashlib.file_digest(source, "sha256").hexdigest()
     report = {
         "archive_sha256": checksum,
+        "holdout_source": "competition" if args.competition_holdout else "historical",
         "fit_rows": len(train),
         "fit_return_rate": prevalence,
         "holdout_rows": len(holdout),
@@ -90,8 +116,8 @@ def main():
             "models": {name: metrics(holdout.target[mask], score[mask]) for name, score in scores.items()},
         }
     output = json.dumps(report, indent=2) + "\n"
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(output, encoding="utf-8")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(output, encoding="utf-8")
     print(output, end="")
 
 
